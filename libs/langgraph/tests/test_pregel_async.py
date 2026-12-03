@@ -7053,39 +7053,31 @@ async def test_double_interrupt_subgraph(
 
 
 async def test_async_streaming_with_functional_api() -> None:
-    """Test streaming with functional API.
-
-    This test verifies that we're able to stream results as they're being generated
-    rather than have all the results arrive at once after the graph has completed.
-
-    The time of arrival between the two updates corresponding to the two `slow` tasks
-    should be greater than the time delay between the two tasks.
-    """
-
-    time_delay = 0.01
+    first_update_received = asyncio.Event()
 
     @task()
-    async def slow() -> dict:
-        await asyncio.sleep(time_delay)  # Simulate a delay of 10 ms
-        return {"tic": asyncio.get_running_loop().time()}
+    async def emit(value: int) -> int:
+        if value == 2:
+            await first_update_received.wait()
+        return value
 
     @entrypoint()
-    async def graph(inputs: dict) -> list:
-        first = await slow()
-        second = await slow()
-        return [first, second]
+    async def graph(inputs: dict) -> list[int]:
+        return [await emit(1), await emit(2)]
 
-    arrival_times = []
+    async def collect_updates() -> list[int]:
+        updates = []
+        async with aclosing(graph.astream({})) as stream:
+            async for chunk in stream:
+                if "emit" in chunk:
+                    value = chunk["emit"]
+                    updates.append(value)
+                    if value == 1:
+                        first_update_received.set()
+        return updates
 
-    async for chunk in graph.astream({}):
-        if "slow" not in chunk:  # We'll just look at the updates from `slow`
-            continue
-        arrival_times.append(asyncio.get_running_loop().time())
-
-    assert len(arrival_times) == 2
-    delta = arrival_times[1] - arrival_times[0]
-    # Delta cannot be less than 10 ms if it is streaming as results are generated.
-    assert delta > time_delay
+    # If updates are buffered until the graph finishes, the second task cannot finish.
+    assert await asyncio.wait_for(collect_updates(), timeout=5) == [1, 2]
 
 
 async def test_multiple_subgraphs(async_checkpointer: BaseCheckpointSaver) -> None:
