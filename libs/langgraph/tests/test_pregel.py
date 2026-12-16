@@ -7093,6 +7093,23 @@ def test_configurable_propagates_to_stream_metadata() -> None:
     assert "custom_setting" not in metadata
 
 
+def test_stream_mode_messages_command_repeated_writes() -> None:
+    def reply(state: MessagesState) -> Command:
+        return Command(
+            update=[
+                ("messages", [AIMessage("first", id="a")]),
+                ("messages", [AIMessage("second", id="b")]),
+            ]
+        )
+
+    graph = StateGraph(MessagesState).add_node(reply).add_edge(START, "reply").compile()
+    stream = graph.stream({"messages": []}, stream_mode="messages")
+    assert [(msg.id, meta["langgraph_node"]) for msg, meta in stream] == [
+        ("a", "reply"),
+        ("b", "reply"),
+    ]
+
+
 def test_stream_mode_messages_command() -> None:
 
     def my_node(state):

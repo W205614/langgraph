@@ -248,6 +248,12 @@ class StreamMessagesHandler(BaseCallbackHandler, _StreamingCallbackHandler):
         return items
 
     def _find_and_emit_messages(self, meta: Meta, response: Any) -> None:
+        if isinstance(response, Command):
+            if isinstance(response.update, (list, tuple)):
+                # Preserve repeated writes to the same channel in their original order.
+                self._emit_state_messages(meta, response._update_as_tuples())
+                return
+            response = response.update
         if response is None or isinstance(response, (str, bytes, bytearray)):
             return
         if isinstance(response, dict):
@@ -262,6 +268,11 @@ class StreamMessagesHandler(BaseCallbackHandler, _StreamingCallbackHandler):
             return
         else:
             items_iter = _state_items(response)
+        self._emit_state_messages(meta, items_iter)
+
+    def _emit_state_messages(
+        self, meta: Meta, items_iter: Iterable[tuple[str, object]]
+    ) -> None:
         ns = meta[0]
         for key, value in items_iter:
             if isinstance(value, list):
@@ -462,9 +473,6 @@ class StreamMessagesHandler(BaseCallbackHandler, _StreamingCallbackHandler):
                 if isinstance(response, dict):
                     if response:
                         self._find_and_emit_messages(meta, response)
-                # Handle Command node updates
-                elif isinstance(response, Command):
-                    self._find_and_emit_messages(meta, response.update)
                 elif isinstance(response, (str, bytes, bytearray)):
                     return
                 # Handle list of Command updates
@@ -472,10 +480,7 @@ class StreamMessagesHandler(BaseCallbackHandler, _StreamingCallbackHandler):
                     isinstance(value, Command) for value in response
                 ):
                     for value in response:
-                        if isinstance(value, Command):
-                            self._find_and_emit_messages(meta, value.update)
-                        else:
-                            self._find_and_emit_messages(meta, value)
+                        self._find_and_emit_messages(meta, value)
                 # Handle basic updates / streaming
                 else:
                     self._find_and_emit_messages(meta, response)

@@ -7884,6 +7884,18 @@ async def test_configurable_propagates_to_stream_metadata() -> None:
     assert "custom_setting" not in metadata
 
 
+async def test_stream_mode_messages_command_update_pairs() -> None:
+    async def reply(state: MessagesState) -> list[Command]:
+        messages = [*state["messages"], AIMessage("new", id="b")]
+        return [Command(update=[("messages", messages)])]
+
+    graph = StateGraph(MessagesState).add_node(reply).add_edge(START, "reply").compile()
+    stream = graph.astream(
+        {"messages": [HumanMessage("old", id="a")]}, stream_mode="messages"
+    )
+    assert [msg.id async for msg, _ in stream] == ["b"]
+
+
 async def test_stream_mode_messages_command() -> None:
 
     async def my_node(state):
